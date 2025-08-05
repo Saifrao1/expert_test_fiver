@@ -5,48 +5,48 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { validateLeadForm, ValidationError } from '@/lib/validation';
 import { supabase } from '@/integrations/supabase/client';
+import { useLeadStore } from '@/lib/lead-store';
 
 export const LeadCaptureForm = () => {
   const [formData, setFormData] = useState({ name: '', email: '', industry: '' });
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
-  const [submitted, setSubmitted] = useState(false);
-  const [leads, setLeads] = useState<
-    Array<{ name: string; email: string; industry: string; submitted_at: string }>
-  >([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { setSubmitted, addLead } = useLeadStore();
 
   useEffect(() => {
     setSubmitted(false);
-  }, []);
+  }, [setSubmitted]);
+
   const getFieldError = (field: string) => {
     return validationErrors.find(error => error.field === field)?.message;
   };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errors = validateLeadForm(formData);
     setValidationErrors(errors);
 
     if (errors.length === 0) {
-      // Save to database
-try {
-  const { error: emailError } = await supabase.functions.invoke('send-confirmation', {
-    body: {
-      name: formData.name,
-      email: formData.email,
-      industry: formData.industry,
-    },
-  });
-
-  if (emailError) {
-    console.error('Error sending confirmation email:', emailError);
-  } else {
-    console.log('Confirmation email sent successfully');
-  }
-} catch (emailError) {
-  console.error('Error calling email function:', emailError);
-}
-
-      // Send confirmation email
+      setIsSubmitting(true);
+      
       try {
+        // Save to database
+        const { error: dbError } = await supabase
+          .from('leads')
+          .insert({
+            name: formData.name,
+            email: formData.email,
+            industry: formData.industry,
+            submitted_at: new Date().toISOString(),
+          });
+
+        if (dbError) {
+          console.error('Error saving to database:', dbError);
+          setValidationErrors([{ field: 'general', message: 'Failed to save. Please try again.' }]);
+          return;
+        }
+
+        // Send confirmation email
         const { error: emailError } = await supabase.functions.invoke('send-confirmation', {
           body: {
             name: formData.name,
@@ -60,19 +60,23 @@ try {
         } else {
           console.log('Confirmation email sent successfully');
         }
-      } catch (emailError) {
-        console.error('Error calling email function:', emailError);
-      }
 
-      const lead = {
-        name: formData.name,
-        email: formData.email,
-        industry: formData.industry,
-        submitted_at: new Date().toISOString(), 
-      };
-      setLeads([...leads, lead]);
-      setSubmitted(true);
-      setFormData({ name: '', email: '', industry: '' });
+        // Add to local store
+        const lead = {
+          name: formData.name,
+          email: formData.email,
+          submitted_at: new Date().toISOString(),
+        };
+        addLead(lead);
+        setSubmitted(true);
+        setFormData({ name: '', email: '', industry: '' });
+        
+      } catch (error) {
+        console.error('Error in form submission:', error);
+        setValidationErrors([{ field: 'general', message: 'An error occurred. Please try again.' }]);
+      } finally {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -207,12 +211,26 @@ try {
             )}
           </div>
 
+          {getFieldError('general') && (
+            <p className="text-destructive text-sm animate-fade-in text-center">{getFieldError('general')}</p>
+          )}
+
           <Button
             type="submit"
-            className="w-full h-12 bg-gradient-primary text-primary-foreground font-semibold rounded-lg shadow-glow hover:shadow-[0_0_60px_hsl(210_100%_60%/0.3)] transition-smooth transform hover:scale-[1.02]"
+            disabled={isSubmitting}
+            className="w-full h-12 bg-gradient-primary text-primary-foreground font-semibold rounded-lg shadow-glow hover:shadow-[0_0_60px_hsl(210_100%_60%/0.3)] transition-smooth transform hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <CheckCircle className="w-5 h-5 mr-2" />
-            Get Early Access
+            {isSubmitting ? (
+              <>
+                <div className="w-5 h-5 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin mr-2"></div>
+                Submitting...
+              </>
+            ) : (
+              <>
+                <CheckCircle className="w-5 h-5 mr-2" />
+                Get Early Access
+              </>
+            )}
           </Button>
         </form>
 
